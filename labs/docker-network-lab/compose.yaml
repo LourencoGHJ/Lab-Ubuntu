@@ -1,0 +1,19 @@
+services:
+  web:
+    image: nginx:alpine
+    container_name: cyberlab-web
+    restart: unless-stopped
+    networks:
+      - lab-network
+
+  tester:
+    image: busybox:1.36
+    container_name: cyberlab-tester
+    command: ["sh", "-c", "sleep infinity"]
+    networks:
+      - lab-network
+
+networks:
+  lab-network:
+    name: cyberlab-isolated-network
+    internal: true

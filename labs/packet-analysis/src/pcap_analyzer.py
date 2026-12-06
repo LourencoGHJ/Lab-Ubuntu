@@ -13,6 +13,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
+from tcp_detection import analyze_tcp_behavior
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_PCAP = BASE_DIR / "evidence" / "docker-http-traffic.pcap"
@@ -45,6 +47,9 @@ def run_tshark(pcap):
         "ipv6.dst",
         "tcp.srcport",
         "tcp.dstport",
+        "tcp.seq_raw",
+        "tcp.ack_raw",
+        "tcp.len",
         "tcp.flags",
         "tcp.flags.syn",
         "tcp.flags.ack",
@@ -259,6 +264,7 @@ def analyze(pcap):
             })
 
     detections = detect_suspicious_activity(rows)
+    tcp_behavior = analyze_tcp_behavior(rows)
 
     return {
         "metadata": {
@@ -280,6 +286,7 @@ def analyze(pcap):
             "responses": http_responses,
         },
         "detections": detections,
+        "tcp_behavior": tcp_behavior,
     }
 
 
@@ -374,6 +381,62 @@ def save_reports(report):
     if not detections["alerts"]:
         lines.append("Não foram encontrados padrões acima dos limiares.")
 
+    tcp = report["tcp_behavior"]
+    stats = tcp["statistics"]
+    lines.extend([
+        "",
+        "TCP BEHAVIOR ANALYSIS - ENGINE V2",
+        "-" * 40,
+        f"Pacotes TCP: {stats['tcp_packets']}",
+        f"SYN iniciais: {stats['initial_syn_packets']}",
+        f"SYN-ACK: {stats['syn_ack_packets']}",
+        f"ACK: {stats['ack_packets']}",
+        f"RST: {stats['rst_packets']}",
+        f"FIN: {stats['fin_packets']}",
+        f"Handshakes completos: {stats['handshakes_completed']}",
+        f"Handshakes apenas com SYN: {stats['handshakes_syn_only']}",
+        f"Handshakes com SYN-ACK observado: "
+        f"{stats['handshakes_syn_ack_seen']}",
+        f"Retransmissões SYN: {stats['syn_retransmissions']}",
+        f"Ligações encerradas (CLOSED): {stats['connections_closed']}",
+        f"Ligações reiniciadas (RESET): {stats['connections_reset']}",
+        f"Alertas Engine V2: {len(tcp['alerts'])}",
+    ])
+
+    for alert in tcp["alerts"]:
+        lines.extend([
+            "",
+            f"[{alert['severity'].upper()}] {alert['type']}",
+            f"Origem: {alert.get('source', 'N/A')}",
+            f"Ocorrências: {alert.get('count', 'N/A')}",
+            f"Detalhes: {alert.get('details', {})}",
+        ])
+
+    if not tcp["alerts"]:
+        lines.append("O Engine V2 não identificou padrões acima dos limiares.")
+
+    lines.extend(["", "CONNECTION DETAILS", "-" * 40])
+
+    if tcp["connections"]:
+        for index, connection in enumerate(tcp["connections"], start=1):
+            lines.extend([
+                f"Ligação #{index}",
+                (
+                    f"  Origem: {connection['source_ip']}:"
+                    f"{connection['source_port']}"
+                ),
+                (
+                    f"  Destino: {connection['destination_ip']}:"
+                    f"{connection['destination_port']}"
+                ),
+                f"  Handshake: {connection['handshake_state']}",
+                f"  Estado: {connection['state']}",
+                f"  Início: {connection['started_at']}",
+                "",
+            ])
+    else:
+        lines.append("Não foram identificadas ligações TCP iniciadas.")
+
     lines.append("")
     lines.append(
         "NOTA: Os alertas são indicadores heurísticos e "
@@ -409,7 +472,25 @@ def main():
         print(f"Bytes analisados: {report['summary']['total_bytes']}")
         print(f"Tentativas SYN: {report['detections']['statistics']['initial_syn_attempts']}")
         print(f"Pacotes RST: {report['detections']['statistics']['reset_packets']}")
-        print(f"Alertas: {report['detections']['alert_count']}")
+        print(f"Alertas originais: {report['detections']['alert_count']}")
+        tcp = report["tcp_behavior"]
+        stats = tcp["statistics"]
+        print("\n=== TCP DETECTION ENGINE V2 ===")
+        print(f"Pacotes TCP: {stats['tcp_packets']}")
+        print(f"Handshakes completos: {stats['handshakes_completed']}")
+        print(f"Retransmissões SYN: {stats['syn_retransmissions']}")
+        print(f"Ligações encerradas (CLOSED): {stats['connections_closed']}")
+        print(f"Ligações reiniciadas (RESET): {stats['connections_reset']}")
+        print(f"Alertas Engine V2: {len(tcp['alerts'])}")
+
+        print("\nEstados das ligações:")
+        for connection in tcp["connections"]:
+            endpoint = (
+                f"{connection['source_ip']}:{connection['source_port']} "
+                f"-> {connection['destination_ip']}:"
+                f"{connection['destination_port']}"
+            )
+            print(f"  {endpoint} | {connection['state']}")
         print(f"JSON: {json_path}")
         print(f"TXT:  {txt_path}")
         print("\nAnálise concluída com sucesso.")
