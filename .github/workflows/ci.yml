@@ -1,0 +1,42 @@
+name: CYBERLAB - Packet Analysis CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Python Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install TShark
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y tshark
+
+      - name: Verify TShark
+        run: tshark --version
+
+      - name: Compile Python files
+        run: |
+          python -m py_compile \
+            labs/packet-analysis/src/*.py \
+            labs/packet-analysis/tests/*.py \
+            labs/packet-analysis/tests/scenarios/*.py
+
+      - name: Run unit tests
+        run: python -m unittest discover -s labs/packet-analysis/tests -v

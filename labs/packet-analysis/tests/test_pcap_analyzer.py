@@ -12,7 +12,7 @@ from pcap_analyzer import (
 )
 
 
-PCAP = Path(__file__).resolve().parents[1] / "evidence" / "docker-http-traffic.pcap"
+PCAP = Path(__file__).resolve().parent / "fixtures" / "docker-http-traffic.pcap"
 
 
 class TestPCAPAnalyzer(unittest.TestCase):

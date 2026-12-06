@@ -31,3 +31,7 @@ backups_*/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Allow the controlled PCAP test fixture
+!labs/packet-analysis/tests/fixtures/
+!labs/packet-analysis/tests/fixtures/*.pcap
