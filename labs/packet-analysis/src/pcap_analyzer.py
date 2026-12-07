@@ -75,13 +75,19 @@ def run_tshark(pcap):
     for field in fields:
         command.extend(["-e", field])
 
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=120,
-    )
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=120,
+        )
+    except subprocess.CalledProcessError as exc:
+        error = (exc.stderr or "").strip()
+        raise RuntimeError(
+            f"TShark failed with exit code {exc.returncode}: {error}"
+        ) from exc
 
     reader = csv.DictReader(
         io.StringIO(result.stdout),
