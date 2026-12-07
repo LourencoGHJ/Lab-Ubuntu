@@ -59,8 +59,19 @@ jobs:
           echo "=== PYTHON READ TEST ==="
           python -c "from pathlib import Path; p=Path('labs/packet-analysis/tests/fixtures/docker-http-traffic.pcap'); print('exists:', p.exists()); print('readable:', p.is_file()); print('bytes:', len(p.read_bytes()))"
 
+          echo "=== APPARMOR STATUS ==="
+          sudo aa-status 2>&1 || true
+
+          echo "=== TSHARK APPARMOR PROFILES ==="
+          ls -l /etc/apparmor.d/*tshark* 2>&1 || true
+
           echo "=== TSHARK READ TEST ==="
-          tshark -r labs/packet-analysis/tests/fixtures/docker-http-traffic.pcap -T fields -e frame.number
+          tshark -r labs/packet-analysis/tests/fixtures/docker-http-traffic.pcap -T fields -e frame.number || true
+
+          echo "=== TSHARK READ TEST FROM /tmp ==="
+          cp labs/packet-analysis/tests/fixtures/docker-http-traffic.pcap /tmp/cce-test.pcap
+          chmod 644 /tmp/cce-test.pcap
+          tshark -r /tmp/cce-test.pcap -T fields -e frame.number || true
 
       - name: Run unit tests
         run: python -m unittest discover -s labs/packet-analysis/tests -v
