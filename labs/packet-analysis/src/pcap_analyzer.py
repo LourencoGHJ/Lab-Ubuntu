@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from collections import Counter
 from datetime import datetime, timezone
@@ -36,6 +37,11 @@ def run_tshark(pcap):
     if not tshark:
         raise RuntimeError("TShark não está instalado ou não está no PATH.")
 
+    pcap = Path(pcap)
+
+    if not pcap.is_file():
+        raise FileNotFoundError(f"Ficheiro PCAP não encontrado: {pcap}")
+
     fields = [
         "frame.number",
         "frame.len",
@@ -62,32 +68,37 @@ def run_tshark(pcap):
         "http.response.code",
     ]
 
-    command = [
-        tshark,
-        "-r", str(pcap),
-        "-T", "fields",
-        "-E", "header=y",
-        "-E", "separator=/t",
-        "-E", "quote=d",
-        "-E", "occurrence=f",
-    ]
+    with tempfile.TemporaryDirectory(prefix="cce-tshark-") as temp_dir:
+        temp_pcap = Path(temp_dir) / pcap.name
+        shutil.copyfile(pcap, temp_pcap)
+        temp_pcap.chmod(0o644)
 
-    for field in fields:
-        command.extend(["-e", field])
+        command = [
+            tshark,
+            "-r", str(temp_pcap),
+            "-T", "fields",
+            "-E", "header=y",
+            "-E", "separator=/t",
+            "-E", "quote=d",
+            "-E", "occurrence=f",
+        ]
 
-    try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=120,
-        )
-    except subprocess.CalledProcessError as exc:
-        error = (exc.stderr or "").strip()
-        raise RuntimeError(
-            f"TShark failed with exit code {exc.returncode}: {error}"
-        ) from exc
+        for field in fields:
+            command.extend(["-e", field])
+
+        try:
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=120,
+            )
+        except subprocess.CalledProcessError as exc:
+            error = (exc.stderr or "").strip()
+            raise RuntimeError(
+                f"TShark failed with exit code {exc.returncode}: {error}"
+            ) from exc
 
     reader = csv.DictReader(
         io.StringIO(result.stdout),
