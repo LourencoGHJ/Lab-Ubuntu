@@ -432,6 +432,16 @@ def save_reports(report):
                 f"  Handshake: {connection['handshake_state']}",
                 f"  Estado: {connection['state']}",
                 f"  Início: {connection['started_at']}",
+                (
+                    f"  Payload cliente -> servidor: "
+                    f"{connection['client_payload_bytes']} bytes "
+                    f"({connection['client_payload_segments']} segmentos)"
+                ),
+                (
+                    f"  Payload servidor -> cliente: "
+                    f"{connection['server_payload_bytes']} bytes "
+                    f"({connection['server_payload_segments']} segmentos)"
+                ),
                 "",
             ])
     else:

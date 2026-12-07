@@ -494,3 +494,183 @@ class TestRSTValidation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTCPPayloadTracking(unittest.TestCase):
+    def established_handshake(self):
+        return [
+            packet(
+                1, "10.0.0.1", "10.0.0.2", 50000, 80,
+                syn=1, seq=100,
+            ),
+            packet(
+                1.1, "10.0.0.2", "10.0.0.1", 80, 50000,
+                syn=1, ack=1, seq=500, ack_num=101,
+            ),
+            packet(
+                1.2, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=101, ack_num=501,
+            ),
+        ]
+
+    def test_client_to_server_payload(self):
+        rows = self.established_handshake()
+        rows.append(
+            packet(
+                1.3, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=101, ack_num=501, payload_len=120,
+            )
+        )
+
+        connection = analyze_tcp_behavior(rows)["connections"][0]
+
+        self.assertEqual(connection["client_payload_bytes"], 120)
+        self.assertEqual(connection["client_payload_segments"], 1)
+        self.assertEqual(connection["server_payload_bytes"], 0)
+        self.assertEqual(connection["server_payload_segments"], 0)
+
+    def test_server_to_client_payload(self):
+        rows = self.established_handshake()
+        rows.append(
+            packet(
+                1.3, "10.0.0.2", "10.0.0.1", 80, 50000,
+                ack=1, seq=501, ack_num=101, payload_len=250,
+            )
+        )
+
+        connection = analyze_tcp_behavior(rows)["connections"][0]
+
+        self.assertEqual(connection["server_payload_bytes"], 250)
+        self.assertEqual(connection["server_payload_segments"], 1)
+        self.assertEqual(connection["client_payload_bytes"], 0)
+        self.assertEqual(connection["client_payload_segments"], 0)
+
+    def test_multiple_payload_segments_are_summed(self):
+        rows = self.established_handshake()
+        rows.extend([
+            packet(
+                1.3, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=101, ack_num=501, payload_len=100,
+            ),
+            packet(
+                1.4, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=201, ack_num=501, payload_len=200,
+            ),
+        ])
+
+        connection = analyze_tcp_behavior(rows)["connections"][0]
+
+        self.assertEqual(connection["client_payload_bytes"], 300)
+        self.assertEqual(connection["client_payload_segments"], 2)
+
+    def test_ack_without_payload_is_not_counted(self):
+        rows = self.established_handshake()
+        rows.append(
+            packet(
+                1.3, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=101, ack_num=501, payload_len=0,
+            )
+        )
+
+        connection = analyze_tcp_behavior(rows)["connections"][0]
+
+        self.assertEqual(connection["client_payload_bytes"], 0)
+        self.assertEqual(connection["client_payload_segments"], 0)
+
+    def test_payload_before_completed_handshake_is_not_counted(self):
+        rows = [
+            packet(
+                1, "10.0.0.1", "10.0.0.2", 50000, 80,
+                syn=1, seq=100, payload_len=90,
+            ),
+            packet(
+                1.1, "10.0.0.2", "10.0.0.1", 80, 50000,
+                syn=1, ack=1, seq=500, ack_num=101,
+            ),
+            packet(
+                1.2, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=101, ack_num=501,
+            ),
+        ]
+
+        connection = analyze_tcp_behavior(rows)["connections"][0]
+
+        self.assertEqual(connection["client_payload_bytes"], 0)
+        self.assertEqual(connection["client_payload_segments"], 0)
+
+
+    def test_payload_is_ignored_when_generations_are_ambiguous(self):
+        rows = self.established_handshake()
+
+        # A second connection reuses the same 4-tuple with a new ISN.
+        rows.append(
+            packet(
+                1.3, "10.0.0.1", "10.0.0.2", 50000, 80,
+                syn=1, seq=900,
+            )
+        )
+
+        # Payload during the pending second handshake is ambiguous.
+        rows.append(
+            packet(
+                1.4, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=901, ack_num=501, payload_len=200,
+            )
+        )
+
+        result = analyze_tcp_behavior(rows)
+        connections = result["connections"]
+
+        self.assertEqual(len(connections), 2)
+
+        for connection in connections:
+            self.assertEqual(connection["client_payload_bytes"], 0)
+            self.assertEqual(connection["client_payload_segments"], 0)
+            self.assertEqual(connection["server_payload_bytes"], 0)
+            self.assertEqual(connection["server_payload_segments"], 0)
+
+
+    def test_payload_is_attributed_to_new_generation_after_reset(self):
+        rows = self.established_handshake()
+
+        # Reset the first established connection.
+        rows.append(
+            packet(
+                1.3, "10.0.0.1", "10.0.0.2", 50000, 80,
+                rst=1, ack=1, seq=101, ack_num=501,
+            )
+        )
+
+        # Reuse the same 4-tuple with a different client ISN.
+        rows.extend([
+            packet(
+                1.4, "10.0.0.1", "10.0.0.2", 50000, 80,
+                syn=1, seq=900,
+            ),
+            packet(
+                1.5, "10.0.0.2", "10.0.0.1", 80, 50000,
+                syn=1, ack=1, seq=700, ack_num=901,
+            ),
+            packet(
+                1.6, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=901, ack_num=701,
+            ),
+            packet(
+                1.7, "10.0.0.1", "10.0.0.2", 50000, 80,
+                ack=1, seq=901, ack_num=701, payload_len=150,
+            ),
+        ])
+
+        result = analyze_tcp_behavior(rows)
+        connections = result["connections"]
+
+        self.assertEqual(len(connections), 2)
+
+        first, second = connections
+
+        self.assertEqual(first["state"], "RESET")
+        self.assertEqual(first["client_payload_bytes"], 0)
+
+        self.assertEqual(second["handshake_state"], "completed")
+        self.assertEqual(second["client_payload_bytes"], 150)
+        self.assertEqual(second["client_payload_segments"], 1)

@@ -241,6 +241,29 @@ def analyze_tcp_behavior(
                 rst_candidates[0][0]["connection_state"] = "RESET"
             continue
 
+        # Track payload only when exactly one active generation exists.
+        if packet["payload_len"] > 0:
+            payload_candidates = []
+
+            for flow, direction in ((forward, "client"), (reverse, "server")):
+                for generation in generations.get(flow, []):
+                    if generation["connection_state"] not in ("CLOSED", "RESET"):
+                        payload_candidates.append((generation, direction))
+
+            # Pending handshakes and overlapping generations remain ambiguous.
+            if (
+                len(payload_candidates) == 1
+                and payload_candidates[0][0]["state"] == "completed"
+            ):
+                payload_state, payload_direction = payload_candidates[0]
+
+                if payload_direction == "client":
+                    payload_state["client_payload_bytes"] += packet["payload_len"]
+                    payload_state["client_payload_segments"] += 1
+                else:
+                    payload_state["server_payload_bytes"] += packet["payload_len"]
+                    payload_state["server_payload_segments"] += 1
+
         # Find the newest non-terminal generation for FIN lifecycle tracking.
         candidates = []
         for flow, direction in ((forward, "client"), (reverse, "server")):
@@ -397,6 +420,10 @@ def analyze_tcp_behavior(
             "handshake_state": generation["state"],
             "state": generation["connection_state"],
             "started_at": generation["time"],
+            "client_payload_bytes": generation["client_payload_bytes"],
+            "server_payload_bytes": generation["server_payload_bytes"],
+            "client_payload_segments": generation["client_payload_segments"],
+            "server_payload_segments": generation["server_payload_segments"],
         })
 
     connections.sort(key=lambda item: item["started_at"])
@@ -438,7 +465,13 @@ def analyze_tcp_behavior(
             "and sequence/acknowledgment numbers. Successive connection "
             "generations using the same four-tuple are retained separately. "
             "SYN retransmissions with the same four-tuple and initial "
-            "sequence number are counted separately. Capture loss, "
-            "asymmetric visibility, or partial captures can affect results."
+            "sequence number are counted separately. Payload counters sum "
+            "the tcp.len values of observed packets and count observed "
+            "payload-bearing segments; they do not perform TCP stream "
+            "reassembly or retransmission deduplication, so retransmitted "
+            "data may inflate totals. Payload is attributed only when "
+            "exactly one completed active generation can be identified. "
+            "Capture loss, asymmetric visibility, or partial captures can "
+            "affect results."
         ),
     }
