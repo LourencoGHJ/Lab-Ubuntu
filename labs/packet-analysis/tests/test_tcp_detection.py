@@ -674,3 +674,73 @@ class TestTCPPayloadTracking(unittest.TestCase):
         self.assertEqual(second["handshake_state"], "completed")
         self.assertEqual(second["client_payload_bytes"], 150)
         self.assertEqual(second["client_payload_segments"], 1)
+
+
+class TestScanClassification(unittest.TestCase):
+    """Distingue scans verticais, horizontais e tráfego misto."""
+
+    def test_vertical_scan_targets_multiple_ports_on_same_host(self):
+        rows = [
+            packet(
+                i / 10,
+                "10.0.0.1",
+                "10.0.0.2",
+                40000 + i,
+                1000 + i,
+                syn=1,
+            )
+            for i in range(1, 11)
+        ]
+
+        result = analyze_tcp_behavior(rows)
+        kinds = {alert["type"] for alert in result["alerts"]}
+
+        self.assertIn("tcp_port_scan_pattern", kinds)
+
+    def test_horizontal_scan_same_port_across_multiple_hosts(self):
+        rows = [
+            packet(
+                i / 10,
+                "10.0.0.1",
+                f"10.0.1.{i}",
+                40000 + i,
+                443,
+                syn=1,
+            )
+            for i in range(1, 11)
+        ]
+
+        result = analyze_tcp_behavior(rows)
+        kinds = {alert["type"] for alert in result["alerts"]}
+
+        self.assertIn("tcp_destination_sweep_pattern", kinds)
+        self.assertNotIn(
+            "tcp_port_scan_pattern",
+            kinds,
+            "A mesma porta em vários destinos não deve ser classificada "
+            "como scan vertical de portas.",
+        )
+
+    def test_mixed_destinations_and_ports_are_not_mislabeled(self):
+        rows = [
+            packet(
+                i / 10,
+                "10.0.0.1",
+                f"10.0.1.{((i - 1) % 2) + 1}",
+                40000 + i,
+                1000 + ((i - 1) % 5),
+                syn=1,
+            )
+            for i in range(1, 11)
+        ]
+
+        result = analyze_tcp_behavior(rows)
+        kinds = {alert["type"] for alert in result["alerts"]}
+
+        self.assertNotIn(
+            "tcp_port_scan_pattern",
+            kinds,
+            "Dez combinações IP:porta não significam dez portas "
+            "distintas no mesmo destino.",
+        )
+        self.assertNotIn("tcp_destination_sweep_pattern", kinds)

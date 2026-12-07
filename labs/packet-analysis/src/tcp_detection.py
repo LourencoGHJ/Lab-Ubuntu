@@ -351,8 +351,6 @@ def analyze_tcp_behavior(
 
     for source, events in by_source.items():
         active = deque()
-        port_targets = set()
-        destination_targets = set()
         endpoint_counts = defaultdict(int)
 
         for event in events:
@@ -362,50 +360,73 @@ def analyze_tcp_behavior(
                 expired = active.popleft()
                 endpoint = (expired["dst"], expired["dport"])
                 endpoint_counts[endpoint] -= 1
+
                 if endpoint_counts[endpoint] <= 0:
                     del endpoint_counts[endpoint]
 
-            port_targets = {
-                (item["dst"], item["dport"]) for item in active
-            }
-            destination_targets = {
-                item["dst"] for item in active
-            }
-
             active.append(event)
-            port_targets.add((event["dst"], event["dport"]))
-            destination_targets.add(event["dst"])
+
             endpoint = (event["dst"], event["dport"])
             endpoint_counts[endpoint] += 1
 
             if endpoint_counts[endpoint] == syn_threshold:
+                matching = [
+                    item for item in active
+                    if (item["dst"], item["dport"]) == endpoint
+                ]
+
                 alerts.append(_alert(
                     "repeated_syn_burst", "medium", source,
                     endpoint_counts[endpoint], window_seconds,
-                    active[0]["time"], event["time"],
+                    matching[0]["time"], event["time"],
                     f"At least {syn_threshold} initial SYN packets "
                     f"to {event['dst']}:{event['dport']} "
                     f"within {window_seconds:g} seconds.",
                 ))
 
-            if len(port_targets) == port_threshold:
+            # Vertical scan: distinct ports on the same destination IP.
+            ports_by_destination = defaultdict(set)
+            events_by_destination = defaultdict(list)
+
+            # Horizontal scan: the same destination port across IPs.
+            destinations_by_port = defaultdict(set)
+            events_by_port = defaultdict(list)
+
+            for item in active:
+                ports_by_destination[item["dst"]].add(item["dport"])
+                events_by_destination[item["dst"]].append(item)
+
+                destinations_by_port[item["dport"]].add(item["dst"])
+                events_by_port[item["dport"]].append(item)
+
+            destination = event["dst"]
+            distinct_ports = ports_by_destination[destination]
+
+            if len(distinct_ports) == port_threshold:
+                matching = events_by_destination[destination]
+
                 alerts.append(_alert(
                     "tcp_port_scan_pattern", "high", source,
-                    len(port_targets), window_seconds,
-                    active[0]["time"], event["time"],
-                    f"Contact with at least {port_threshold} "
-                    f"distinct destination ports within "
+                    len(distinct_ports), window_seconds,
+                    matching[0]["time"], event["time"],
+                    f"At least {port_threshold} distinct destination "
+                    f"ports on {destination} within "
                     f"{window_seconds:g} seconds.",
                 ))
 
-            if len(destination_targets) == destination_threshold:
+            destination_port = event["dport"]
+            distinct_destinations = destinations_by_port[destination_port]
+
+            if len(distinct_destinations) == destination_threshold:
+                matching = events_by_port[destination_port]
+
                 alerts.append(_alert(
                     "tcp_destination_sweep_pattern", "medium", source,
-                    len(destination_targets), window_seconds,
-                    active[0]["time"], event["time"],
-                    f"Contact with at least {destination_threshold} "
-                    f"distinct destination IPs within "
-                    f"{window_seconds:g} seconds.",
+                    len(distinct_destinations), window_seconds,
+                    matching[0]["time"], event["time"],
+                    f"At least {destination_threshold} distinct "
+                    f"destination IPs on port {destination_port} "
+                    f"within {window_seconds:g} seconds.",
                 ))
 
     connections = []
